@@ -1,3 +1,15 @@
+# Drive presigned URLs authenticate at MinIO. Managed CLI gateways may also
+# attach an API Bearer token; do not forward that second authentication type.
+map $args $octo_drive_presigned {
+    default 0;
+    "~*(^|&)X-Amz-Signature=[0-9a-f]{64}(&|$)" 1;
+}
+
+map "$octo_drive_presigned:$http_authorization" $octo_drive_authorization {
+    default $http_authorization;
+    "~*^1:Bearer[ \t]+" "";
+}
+
 upstream octo_api {
     server octo-server:8090;
     keepalive 16;
@@ -354,6 +366,22 @@ to reach it (<code>ssh -L 9001:127.0.0.1:29001 user@host</code>).</p>
 to reach it (<code>ssh -L 28088:127.0.0.1:28088 user@host</code>).</p>
 <p>See <code>docker/.env.example</code> for configuration.</p></body></html>
 ';
+    }
+
+    # Keep the signed URI and Host intact; MinIO still validates the signature.
+    # Unsigned requests and S3 Authorization headers retain their original auth.
+    location ~ ^/octo-drive/.+ {
+        proxy_pass         http://octo_minio_api;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $http_host;
+        proxy_set_header   Authorization     $octo_drive_authorization;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   Connection        "";
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
     }
 
     # MinIO S3 bucket-name routing (presigned URLs, no path rewrite).
